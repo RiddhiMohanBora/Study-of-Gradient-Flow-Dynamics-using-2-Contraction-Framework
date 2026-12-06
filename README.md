@@ -63,11 +63,4 @@ This example demonstrates the proposed framework for a non-separable non-convex 
 
 Open the respective MATLAB file and click **Run**.
 
-All figures and numerical results are automatically saved in the following folders:
 
-- `ST_Certified_Optimization_Results`
-- `DW_Certified_GD_Results`
-
-Figures are saved in PNG and editable MATLAB FIG formats. Numerical tables are saved in CSV format.
-
-The figure and table numbers listed above follow the MATLAB scripts.
