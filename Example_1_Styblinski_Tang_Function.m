@@ -715,22 +715,219 @@ fprintf('NOTE: Omega_PD display is clipped; Omega_PD itself is unbounded.\n');
 fprintf('NOTE: Random starts outside Omega_R are not theoretically excluded.\n');
 fprintf('===========================================================\n');
 
-%%
+%% PART 9 / FIGURE 6. RANDOM STARTS: OBJECTIVE VALUE VS GD ITERATION
+% ------------------------------------------------------------------------
+% THIS IS THE ONLY NEW SIMULATION ADDED TO THE ORIGINAL SCRIPT.
+%
+% LEFT PANEL -- Ordinary fixed-step GD from RANDOM initial conditions:
+%   * Four colors distinguish the four objective-value classes associated
+%     with the eight different minima of the 3D Styblinski-Tang function.
+%   * The different initializations may approach different local minima.
+%   * Three additional RANDOMLY PERTURBED starts near a saddle illustrate
+%     that some trajectories may take significantly more iterations.
+%   * Because the chosen fixed step is conservative, the objective values
+%     should decrease monotonically along the displayed trajectories.
+%
+% RIGHT PANEL -- NON-MONOTONE OBJECTIVE VALUES (SEPARATE STRESS TEST):
+%   * Randomly perturb four points near the negative local minimum.
+%   * Use one fixed step size, eta6b, throughout all four runs.
+%   * This step exceeds the certified bound. Red triangles mark objective
+%     increases greater than 1e-10.
+%
+% The two panels illustrate different facts, so their step-size rules are
+% explicitly separated in both the code and the plot titles.
+% ------------------------------------------------------------------------
+oldRandomState = rng;
+rng(97531,'twister');
 
+% Generate broad random starting points spanning multiple attraction basins.
+nBroad = 14;
+nNearSaddle = 3;
+randomStarts = -cfg.randomBoxHalf + ...
+    2*cfg.randomBoxHalf*rand(3,nBroad+nNearSaddle);
 
+% A saddle coordinate is a stationary point of the scalar quartic near zero.
+% Random perturbations near it cause a long initial transient before the
+% coordinate moves decisively toward one of its two stable scalar minima.
+saddleCoordinate = fzero(scalarDerivative,[0,0.5]);
+for j=1:nNearSaddle
+    column = nBroad+j;
+    randomStarts(j,column) = saddleCoordinate + ...
+        (2*rand()-1)*1e-9;
+end
 
+randomRuns = cell(nBroad+nNearSaddle,1);
+for j=1:numel(randomRuns)
+    randomRuns{j} = fixedGD(randomStarts(:,j),eta, ...
+        cfg.tol,cfg.maxIter,true);
+end
 
+fig6 = figure('Color','w','Position',[110 90 1760 790]);
+layout6 = tiledlayout(fig6,1,2, ...
+    'TileSpacing','compact','Padding','compact');
+ax6a = nexttile(layout6,1); hold(ax6a,'on');
+ax6b = nexttile(layout6,2); hold(ax6b,'on');
 
+% LEFT: Random initial conditions under the SAME certified small step size.
+% Use one legend entry per final-value class, plus one near-saddle entry.
+classShown = false(1,4);
+saddleShown = false;
+iterationTotals = zeros(numel(randomRuns),1);
+randomType = strings(numel(randomRuns),1);
+randomTarget = strings(numel(randomRuns),1);
+randomInitialF = zeros(numel(randomRuns),1);
+randomFinalF = zeros(numel(randomRuns),1);
 
+for j=1:numel(randomRuns)
+    q = randomRuns{j};
+    iterationTotals(j) = q.iterations;
+    randomInitialF(j) = q.fHistory(1);
+    randomFinalF(j) = q.fHistory(end);
+    [nearestID,nearestDistance] = identifyMinimum(q.x,Xstar);
+    nPositive = sum(Xstar(nearestID,:)>0);
+    randomTarget(j) = string(sprintf('%d positive',nPositive));
 
+    kk = 0:q.iterations;
+    if j<=nBroad
+        randomType(j) = "Uniform random";
+        color = groupColors(nPositive+1,:);
+        if ~classShown(nPositive+1)
+            plot(ax6a,kk,q.fHistory,'-','Color',color, ...
+                'LineWidth',2.4,'DisplayName', ...
+                sprintf('Final minimum: %d positive coordinate(s)', ...
+                nPositive));
+            classShown(nPositive+1) = true;
+        else
+            plot(ax6a,kk,q.fHistory,'-','Color',color, ...
+                'LineWidth',2.4,'HandleVisibility','off');
+        end
+    else
+        randomType(j) = "Random near saddle";
+        if ~saddleShown
+            plot(ax6a,kk,q.fHistory,'k--','LineWidth',2.7, ...
+                'DisplayName','Random perturbation near a saddle');
+            saddleShown = true;
+        else
+            plot(ax6a,kk,q.fHistory,'k--','LineWidth',2.7, ...
+                'HandleVisibility','off');
+        end
+    end
 
+    % Colored final markers make the different final objective levels clear.
+    plot(ax6a,kk(end),q.fHistory(end),'o', ...
+        'Color',groupColors(nPositive+1,:), ...
+        'MarkerFaceColor',groupColors(nPositive+1,:), ...
+        'MarkerSize',7,'HandleVisibility','off');
 
+    if q.converged && nearestDistance>1e-3
+        warning('A random GD endpoint is stationary but not near a known minimum.');
+    end
+end
 
+xlabel(ax6a,'GD iteration k','FontSize',17,'FontWeight','bold');
+ylabel(ax6a,'Objective value f(x_k)','FontSize',17,'FontWeight','bold');
+title(ax6a,'Random starts: different minima and iteration counts', ...
+    'FontSize',cfg.titleFont,'FontWeight','bold');
+legend(ax6a,'Location','northeast','FontSize',cfg.legendFont, ...
+    'Interpreter','none','Box','off');
+finishAxes(ax6a,cfg);
 
+% Explain the experimentally observed range of iterations on the plot.
+text(ax6a,0.03,0.04, ...
+    sprintf('Random runs: %d to %d iterations; seeded median: %.0f', ...
+    min(iterationTotals),max(iterationTotals), ...
+    median(cellfun(@(q) q.iterations,seedRuns))), ...
+    'Units','normalized','FontName','Arial','FontSize',12, ...
+    'FontWeight','bold','BackgroundColor','w', ...
+    'EdgeColor',[0.65 0.65 0.65],'Margin',6, ...
+    'Interpreter','none');
 
+% Figure 6(b) uses the same fixed step throughout all four runs.
+nAggressive = 4;
+eta6b = 0.06;
+aggressiveMaxIter = 120;
+aggressiveColors = [0.12 0.44 0.83; 0.91 0.38 0.15; ...
+                    0.13 0.65 0.36; 0.64 0.31 0.77];
+aggressiveIncreaseCounts = zeros(nAggressive,1);
+aggressiveFinalGrad = zeros(nAggressive,1);
+aggressiveIterationCounts = zeros(nAggressive,1);
 
+for j=1:nAggressive
+    % These are RANDOM perturbations of the all-negative minimum.
+    % The reference minimum was computed only for numerical illustration.
+    x = [xNeg;xNeg;xNeg] + 0.08*(2*rand(3,1)-1);
+    fSeries = zeros(aggressiveMaxIter+1,1);
+    fSeries(1) = stFun(x);
+    nDone = 0;
 
+    for k=1:aggressiveMaxIter
+        if norm(stGrad(x),2)<=cfg.tol
+            break;
+        end
+        x = x - eta6b*stGrad(x);
+        nDone = nDone+1;
+        fSeries(nDone+1) = stFun(x);
+    end
+    fSeries = fSeries(1:nDone+1);
+    aggressiveIncreaseCounts(j) = sum(diff(fSeries)>1e-10);
+    aggressiveFinalGrad(j) = norm(stGrad(x),2);
+    aggressiveIterationCounts(j) = nDone;
 
+    plot(ax6b,0:nDone,fSeries,'-', ...
+        'Color',aggressiveColors(j,:),'LineWidth',2.7, ...
+        'DisplayName',sprintf('Random perturbation %d',j));
+
+    % Red upward triangles mark steps where f(x_{k+1}) > f(x_k).
+    increasingIndices = find(diff(fSeries)>1e-10)+1;
+    plot(ax6b,increasingIndices-1,fSeries(increasingIndices),'^', ...
+        'MarkerSize',7,'MarkerFaceColor',[0.87 0.08 0.08], ...
+        'MarkerEdgeColor','k','LineStyle','none', ...
+        'HandleVisibility','off');
+end
+
+% Add one clean legend proxy for the upward objective changes.
+plot(ax6b,nan,nan,'^','MarkerSize',8, ...
+    'MarkerFaceColor',[0.87 0.08 0.08], ...
+    'MarkerEdgeColor','k','LineStyle','none', ...
+    'DisplayName','Objective increases');
+
+xlabel(ax6b,'GD iteration k','FontSize',17,'FontWeight','bold');
+ylabel(ax6b,'Objective value f(x_k)','FontSize',17,'FontWeight','bold');
+title(ax6b,sprintf('Objective values with a fixed step of %.3f',eta6b), ...
+    'FontSize',cfg.titleFont,'FontWeight','bold');
+legend(ax6b,'Location','northeast','FontSize',cfg.legendFont, ...
+    'Interpreter','none','Box','off');
+finishAxes(ax6b,cfg);
+
+sgtitle(layout6, ...
+    'Figure 6. Random initializations and an uncertified step-size stress test', ...
+    'FontSize',20,'FontWeight','bold','FontName','Arial');
+exportFigure(fig6,cfg.outDir, ...
+    'Figure6_Random_Initializations_Objective_vs_Iterations');
+
+% Export the individual random-start results for exact reproducibility.
+RandomStartsTable = table((1:numel(randomRuns)).',randomType, ...
+    randomStarts(1,:).',randomStarts(2,:).',randomStarts(3,:).', ...
+    randomTarget,randomInitialF,randomFinalF,iterationTotals, ...
+    'VariableNames',{'Run','StartType','Start_x1','Start_x2', ...
+    'Start_x3','DestinationClass','InitialObjective', ...
+    'FinalObjective','Iterations'});
+writetable(RandomStartsTable, ...
+    fullfile(cfg.outDir,'Figure6_Random_Start_Summary.csv'));
+
+fprintf('\nADDITIONAL FIGURE 6 SAVED: objective value vs GD iterations.\n');
+fprintf('Random-start iteration range: %d to %d; median: %.1f\n', ...
+    min(iterationTotals),max(iterationTotals),median(iterationTotals));
+fprintf('Fixed step size in Figure 6(b) = %.3f (above the certified bound).\n',eta6b);
+fprintf('Aggressive objective increase counts: %s\n', ...
+    mat2str(aggressiveIncreaseCounts.'));
+fprintf('Aggressive final gradient norms: %s\n', ...
+    mat2str(aggressiveFinalGrad.',4));
+if ~any(aggressiveIncreaseCounts>0)
+    warning(['No objective increases were observed in Figure 6(b). ', ...
+             'Recheck the deliberate step-size stress-test parameters.']);
+end
+rng(oldRandomState);                         % Preserve prior RNG state
 
 %% ======================== LOCAL FUNCTIONS ============================== 
 % All helpers are at the end of the script (supported by MATLAB R2022b).
